@@ -2,9 +2,16 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local lp = Players.LocalPlayer
 
--- palavras que identificam o candy (ajuste se precisar)
 local KEYWORDS = {"candy", "candies", "doce"}
 local COR = Color3.fromRGB(255, 80, 200)
+local SCAN_INTERVAL = 0.5
+
+-- apaga ESP antigo se executar de novo
+pcall(function()
+    for _, p in ipairs({(gethui and gethui()) or game:GetService("CoreGui"), lp:FindFirstChild("PlayerGui")}) do
+        if p and p:FindFirstChild("CandyESP") then p.CandyESP:Destroy() end
+    end
+end)
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "CandyESP"
@@ -12,13 +19,14 @@ gui.ResetOnSpawn = false
 pcall(function() gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = lp:WaitForChild("PlayerGui") end
 
-local tracked = {}
+local tracked = {} -- [objeto] = {hl, bb, tx, part}
 
 local function match(name)
     name = name:lower()
     for _, k in ipairs(KEYWORDS) do
         if name:find(k, 1, true) then return true end
     end
+    return false
 end
 
 local function getPart(o)
@@ -28,10 +36,16 @@ local function getPart(o)
     end
 end
 
+local function isCandy(o)
+    if not (o:IsA("BasePart") or o:IsA("Model")) then return false end
+    if match(o.Name) then return true end
+    -- peça solta dentro de um modelo/pasta com nome de candy
+    return o.Parent and o.Parent ~= workspace and match(o.Parent.Name)
+end
+
 local function add(o)
-    if tracked[o] or not (o:IsA("BasePart") or o:IsA("Model")) then return end
-    if not match(o.Name) then return end
-    -- evita duplicar peças dentro de um modelo já marcado
+    if tracked[o] or not isCandy(o) then return end
+    -- evita duplicar peças dentro de um objeto já marcado
     local p = o.Parent
     while p do
         if tracked[p] then return end
@@ -51,7 +65,7 @@ local function add(o)
     local bb = Instance.new("BillboardGui")
     bb.Adornee = part
     bb.AlwaysOnTop = true
-    bb.Size = UDim2.new(0, 120, 0, 30)
+    bb.Size = UDim2.new(0, 130, 0, 30)
     bb.StudsOffset = Vector3.new(0, 3, 0)
     bb.Parent = gui
 
@@ -65,23 +79,56 @@ local function add(o)
     tx.Parent = bb
 
     tracked[o] = {hl = hl, bb = bb, tx = tx, part = part}
-
-    o.AncestryChanged:Connect(function(_, parent)
-        if not parent and tracked[o] then
-            hl:Destroy(); bb:Destroy()
-            tracked[o] = nil
-        end
-    end)
 end
 
-for _, d in ipairs(workspace:GetDescendants()) do add(d) end
+local function scan()
+    for _, d in ipairs(workspace:GetDescendants()) do
+        add(d)
+    end
+end
+
+-- limpa e atualiza o que existe (candy sumiu/voltou)
+local function refresh()
+    for o, t in pairs(tracked) do
+        local ok = o.Parent ~= nil and o:IsDescendantOf(workspace)
+        if ok then
+            -- se o modelo trocou de peça principal, atualiza
+            if not (t.part and t.part.Parent) then
+                t.part = getPart(o)
+                t.bb.Adornee = t.part
+            end
+            local visible = t.part ~= nil and t.part.Transparency < 1
+            t.hl.Enabled = visible
+            t.bb.Enabled = visible
+        else
+            t.hl.Enabled = false
+            t.bb.Enabled = false
+            -- se ficou fora do mapa e não é mais acessível, descarta
+            if o.Parent == nil then
+                t.hl:Destroy(); t.bb:Destroy()
+                tracked[o] = nil
+            end
+        end
+    end
+end
+
+scan()
 workspace.DescendantAdded:Connect(function(d) task.defer(add, d) end)
+
+task.spawn(function()
+    while gui.Parent do
+        scan()
+        refresh()
+        task.wait(SCAN_INTERVAL)
+    end
+end)
 
 RunService.RenderStepped:Connect(function()
     local char = lp.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
     for o, t in pairs(tracked) do
-        if t.part and t.part.Parent and root then
+        if t.part and t.part.Parent and t.tx.Parent then
             local dist = (t.part.Position - root.Position).Magnitude
             t.tx.Text = "🍬 " .. o.Name .. " [" .. math.floor(dist) .. "m]"
         end
