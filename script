@@ -1,0 +1,89 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local lp = Players.LocalPlayer
+
+-- palavras que identificam o candy (ajuste se precisar)
+local KEYWORDS = {"candy", "candies", "doce"}
+local COR = Color3.fromRGB(255, 80, 200)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "CandyESP"
+gui.ResetOnSpawn = false
+pcall(function() gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = lp:WaitForChild("PlayerGui") end
+
+local tracked = {}
+
+local function match(name)
+    name = name:lower()
+    for _, k in ipairs(KEYWORDS) do
+        if name:find(k, 1, true) then return true end
+    end
+end
+
+local function getPart(o)
+    if o:IsA("BasePart") then return o end
+    if o:IsA("Model") then
+        return o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart", true)
+    end
+end
+
+local function add(o)
+    if tracked[o] or not (o:IsA("BasePart") or o:IsA("Model")) then return end
+    if not match(o.Name) then return end
+    -- evita duplicar peças dentro de um modelo já marcado
+    local p = o.Parent
+    while p do
+        if tracked[p] then return end
+        p = p.Parent
+    end
+    local part = getPart(o)
+    if not part then return end
+
+    local hl = Instance.new("Highlight")
+    hl.Adornee = o
+    hl.FillColor = COR
+    hl.OutlineColor = Color3.new(1, 1, 1)
+    hl.FillTransparency = 0.4
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Parent = gui
+
+    local bb = Instance.new("BillboardGui")
+    bb.Adornee = part
+    bb.AlwaysOnTop = true
+    bb.Size = UDim2.new(0, 120, 0, 30)
+    bb.StudsOffset = Vector3.new(0, 3, 0)
+    bb.Parent = gui
+
+    local tx = Instance.new("TextLabel")
+    tx.Size = UDim2.new(1, 0, 1, 0)
+    tx.BackgroundTransparency = 1
+    tx.TextColor3 = COR
+    tx.TextStrokeTransparency = 0
+    tx.TextScaled = true
+    tx.Font = Enum.Font.GothamBold
+    tx.Parent = bb
+
+    tracked[o] = {hl = hl, bb = bb, tx = tx, part = part}
+
+    o.AncestryChanged:Connect(function(_, parent)
+        if not parent and tracked[o] then
+            hl:Destroy(); bb:Destroy()
+            tracked[o] = nil
+        end
+    end)
+end
+
+for _, d in ipairs(workspace:GetDescendants()) do add(d) end
+workspace.DescendantAdded:Connect(function(d) task.defer(add, d) end)
+
+RunService.RenderStepped:Connect(function()
+    local char = lp.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    for o, t in pairs(tracked) do
+        if t.part and t.part.Parent and root then
+            local dist = (t.part.Position - root.Position).Magnitude
+            t.tx.Text = "🍬 " .. o.Name .. " [" .. math.floor(dist) .. "m]"
+        end
+    end
+end)
