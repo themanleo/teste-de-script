@@ -9,7 +9,7 @@ repeat task.wait() until Players.LocalPlayer
 local lp = Players.LocalPlayer
 
 -- ===== CONFIG =====
-local KEYWORDS = {"candy", "🍬", "🍭", "🍫"}  -- acrescente outros emojis aqui
+local KEYWORDS = {"candy", "candies", "doce", "doces", "🍬", "🍭", "🍫"}  -- acrescente outros emojis aqui
 local COR = Color3.fromRGB(255, 80, 200)
 local SCAN_INTERVAL = 0.5
 local TIMEOUT = 2      -- segundos tentando pegar cada candy
