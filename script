@@ -15,9 +15,15 @@ local SCAN_INTERVAL = 0.5
 local TIMEOUT = 2      -- segundos tentando pegar cada candy
 local SKIP_TIME = 10   -- segundos ignorando candy que não deu pra pegar
 
+-- filtro de superfície
+local GROUND_DIST = 5  -- candy precisa estar a no máximo X studs do chão
+local MIN_UP = 0.6     -- chão precisa ser quase plano (1 = plano, 0 = parede)
+local Y_TOL = 12       -- diferença máxima de altura em relação à maioria dos candys
+
 local ESP_ON = true
 local AUTO = false
 local ONLY_COLLECTABLE = false
+local SURFACE_ONLY = true
 
 local tracked, skipped = {}, {}
 local refresh = function() end
@@ -57,7 +63,7 @@ local esp = Instance.new("Folder")
 esp.Name = "esp"
 esp.Parent = gui
 
-local FULL_H = 220
+local FULL_H = 250
 
 local frame = Instance.new("Frame")
 frame.Size = UDim2.new(0, 200, 0, FULL_H)
@@ -127,14 +133,19 @@ end
 
 toggle("ESP Candy", 10, ESP_ON, function(v) ESP_ON = v; refresh() end)
 toggle("Auto Coletar", 50, AUTO, function(v) AUTO = v end)
-toggle("Só coletáveis", 90, ONLY_COLLECTABLE, function(v)
+toggle("Só superfície", 90, SURFACE_ONLY, function(v)
+    SURFACE_ONLY = v
+    for k in pairs(skipped) do skipped[k] = nil end
+    refresh()
+end)
+toggle("Só coletáveis", 130, ONLY_COLLECTABLE, function(v)
     ONLY_COLLECTABLE = v
     for k in pairs(skipped) do skipped[k] = nil end
 end)
 
 local info = Instance.new("TextLabel")
 info.Size = UDim2.new(1, -20, 0, 20)
-info.Position = UDim2.new(0, 10, 0, 130)
+info.Position = UDim2.new(0, 10, 0, 172)
 info.BackgroundTransparency = 1
 info.Font = Enum.Font.Gotham
 info.TextSize = 12
@@ -145,7 +156,7 @@ info.Parent = body
 
 local status = Instance.new("TextLabel")
 status.Size = UDim2.new(1, -20, 0, 34)
-status.Position = UDim2.new(0, 10, 0, 152)
+status.Position = UDim2.new(0, 10, 0, 194)
 status.BackgroundTransparency = 1
 status.Font = Enum.Font.Gotham
 status.TextSize = 11
@@ -252,7 +263,7 @@ local okMain, errMain = pcall(function()
         tx.Font = Enum.Font.GothamBold
         tx.Parent = bb
 
-        tracked[o] = {hl = hl, bb = bb, tx = tx, part = part}
+        tracked[o] = {hl = hl, bb = bb, tx = tx, part = part, surf = false}
     end
 
     local function scan()
@@ -262,7 +273,48 @@ local okMain, errMain = pcall(function()
         end
     end
 
+    -- ===== FILTRO DE SUPERFÍCIE =====
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+    local function medianY()
+        local ys = {}
+        for o, t in pairs(tracked) do
+            if o.Parent and t.part and t.part.Parent and t.part.Transparency < 1 then
+                table.insert(ys, t.part.Position.Y)
+            end
+        end
+        if #ys < 3 then return nil end
+        table.sort(ys)
+        return ys[math.ceil(#ys / 2)]
+    end
+
+    local function checkSurface(t, refY)
+        local part = t.part
+        if not (part and part.Parent) then return false end
+        local pos = part.Position
+        -- muito mais alto ou mais baixo que a maioria (subsolo / parede alta)
+        if refY and math.abs(pos.Y - refY) > Y_TOL then return false end
+        -- precisa ter chão plano logo abaixo
+        local hit = workspace:Raycast(pos + Vector3.new(0, 1, 0), Vector3.new(0, -(GROUND_DIST + 1), 0), rayParams)
+        if not hit then return false end
+        return hit.Normal.Y >= MIN_UP
+    end
+
+    local function updateSurface()
+        local refY = medianY()
+        local ignore = {}
+        local char = lp.Character
+        if char then ignore[#ignore + 1] = char end
+        for obj in pairs(tracked) do ignore[#ignore + 1] = obj end
+        rayParams.FilterDescendantsInstances = ignore
+        for o, t in pairs(tracked) do
+            t.surf = checkSurface(t, refY)
+        end
+    end
+
     refresh = function()
+        updateSurface()
         for o, t in pairs(tracked) do
             if o.Parent ~= nil and o:IsDescendantOf(workspace) then
                 if not (t.part and t.part.Parent) then
@@ -270,6 +322,7 @@ local okMain, errMain = pcall(function()
                     t.bb.Adornee = t.part
                 end
                 local visible = ESP_ON and t.part ~= nil and t.part.Transparency < 1
+                    and (not SURFACE_ONLY or t.surf)
                 t.hl.Enabled = visible
                 t.bb.Enabled = visible
             else
@@ -309,11 +362,17 @@ local okMain, errMain = pcall(function()
 
     task.spawn(function()
         while gui.Parent do
-            local n = 0
+            local n, ignored = 0, 0
             for o, t in pairs(tracked) do
-                if o.Parent and t.part and t.part.Parent and t.part.Transparency < 1 then n = n + 1 end
+                if o.Parent and t.part and t.part.Parent and t.part.Transparency < 1 then
+                    if (not SURFACE_ONLY) or t.surf then
+                        n = n + 1
+                    else
+                        ignored = ignored + 1
+                    end
+                end
             end
-            info.Text = "Candys no mapa: " .. n
+            info.Text = "Candys: " .. n .. " (ignorados: " .. ignored .. ")"
             task.wait(0.5)
         end
     end)
@@ -332,7 +391,9 @@ local okMain, errMain = pcall(function()
             local s = skipped[o]
             if s and os.clock() - s > SKIP_TIME then skipped[o] = nil; s = nil end
             if not s and o.Parent and t.part and t.part.Parent
-                and t.part.Transparency < 1 and collectable(o) then
+                and t.part.Transparency < 1
+                and ((not SURFACE_ONLY) or t.surf)
+                and collectable(o) then
                 local d = (t.part.Position - root.Position).Magnitude
                 if not bestD or d < bestD then best, bestD = o, d end
             end
@@ -361,41 +422,4 @@ local okMain, errMain = pcall(function()
             local pp = o:FindFirstChildWhichIsA("ProximityPrompt", true)
             if pp and fireproximityprompt then fireproximityprompt(pp) end
             local cd = o:FindFirstChildWhichIsA("ClickDetector", true)
-            if cd and fireclickdetector then fireclickdetector(cd) end
-        end)
-    end
-
-    task.spawn(function()
-        while gui.Parent do
-            local ok, e = pcall(function()
-                local char = lp.Character
-                local root = char and char:FindFirstChild("HumanoidRootPart")
-                if AUTO and root then
-                    local o = pick(root)
-                    if o then
-                        local part = tracked[o].part
-                        local t0 = os.clock()
-                        repeat
-                            grab(o, part, root)
-                            task.wait(0.15)
-                        until gone(o, part) or os.clock() - t0 > TIMEOUT or not AUTO
-                        if not gone(o, part) then skipped[o] = os.clock() end
-                    else
-                        task.wait(0.3)
-                    end
-                else
-                    task.wait(0.3)
-                end
-            end)
-            if not ok then setStatus("Erro Auto: " .. tostring(e)) end
-            task.wait()
-        end
-    end)
-end)
-
-if okMain then
-    setStatus("Rodando. Ligue os botões.", true)
-else
-    setStatus("Erro: " .. tostring(errMain))
-    warn("Candy Hub erro:", errMain)
-end
+            if cd and fireclickdete
