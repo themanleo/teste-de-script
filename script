@@ -422,4 +422,41 @@ local okMain, errMain = pcall(function()
             local pp = o:FindFirstChildWhichIsA("ProximityPrompt", true)
             if pp and fireproximityprompt then fireproximityprompt(pp) end
             local cd = o:FindFirstChildWhichIsA("ClickDetector", true)
-            if cd and fireclickdete
+                        if cd and fireclickdetector then fireclickdetector(cd) end
+        end)
+    end
+
+    task.spawn(function()
+        while gui.Parent do
+            local ok, e = pcall(function()
+                local char = lp.Character
+                local root = char and char:FindFirstChild("HumanoidRootPart")
+                if AUTO and root then
+                    local o = pick(root)
+                    if o then
+                        local part = tracked[o].part
+                        local t0 = os.clock()
+                        repeat
+                            grab(o, part, root)
+                            task.wait(0.15)
+                        until gone(o, part) or os.clock() - t0 > TIMEOUT or not AUTO
+                        if not gone(o, part) then skipped[o] = os.clock() end
+                    else
+                        task.wait(0.3)
+                    end
+                else
+                    task.wait(0.3)
+                end
+            end)
+            if not ok then setStatus("Erro Auto: " .. tostring(e)) end
+            task.wait()
+        end
+    end)
+end)
+
+if okMain then
+    setStatus("Rodando. Ligue os botoes.", true)
+else
+    setStatus("Erro: " .. tostring(errMain))
+    warn("Candy Hub erro:", errMain)
+end
