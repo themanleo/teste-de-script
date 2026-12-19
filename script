@@ -4,7 +4,7 @@ local UIS = game:GetService("UserInputService")
 local lp = Players.LocalPlayer
 
 -- ===== CONFIG =====
-local KEYWORDS = {"candy"}
+local KEYWORDS = {"candy", "🍬", "🍭", "🍫"}
 local COR = Color3.fromRGB(255, 80, 200)
 local SCAN_INTERVAL = 0.5
 local TIMEOUT = 2      -- segundos tentando pegar cada candy
@@ -142,9 +142,7 @@ end)
 
 -- ===== AUTO COLETAR =====
 local function collectable(o)
-    return o:FindFirstChild("TouchInterest", true)
-        or o:FindFirstChildWhichIsA("ProximityPrompt", true)
-        or o:FindFirstChildWhichIsA("ClickDetector", true)
+    return true
 end
 
 local function pick(root)
