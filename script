@@ -4,7 +4,7 @@ local UIS = game:GetService("UserInputService")
 local lp = Players.LocalPlayer
 
 -- ===== CONFIG =====
-local KEYWORDS = {"candy", "🍬", "🍭", "🍫"}
+local KEYWORDS = {"candy", "🍬", "🍭", "🍫"}  -- acrescente outros emojis aqui
 local COR = Color3.fromRGB(255, 80, 200)
 local SCAN_INTERVAL = 0.5
 local TIMEOUT = 2      -- segundos tentando pegar cada candy
@@ -12,6 +12,7 @@ local SKIP_TIME = 10   -- segundos ignorando candy que não deu pra pegar
 
 local ESP_ON = true
 local AUTO = false
+local ONLY_COLLECTABLE = false
 
 -- remove versão antiga ao executar de novo
 pcall(function()
@@ -37,7 +38,7 @@ local skipped = {}
 local function match(name)
     name = name:lower()
     for _, k in ipairs(KEYWORDS) do
-        if name:find(k, 1, true) then return true end
+        if name:find(k:lower(), 1, true) then return true end
     end
     return false
 end
@@ -118,213 +119,4 @@ local function refresh()
 end
 
 scan()
-workspace.DescendantAdded:Connect(function(d) task.defer(add, d) end)
-
-task.spawn(function()
-    while gui.Parent do
-        scan()
-        refresh()
-        task.wait(SCAN_INTERVAL)
-    end
-end)
-
-RunService.RenderStepped:Connect(function()
-    local char = lp.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not root then return end
-    for o, t in pairs(tracked) do
-        if t.part and t.part.Parent and t.tx.Parent then
-            local dist = (t.part.Position - root.Position).Magnitude
-            t.tx.Text = "🍬 " .. o.Name .. " [" .. math.floor(dist) .. "m]"
-        end
-    end
-end)
-
--- ===== AUTO COLETAR =====
-local function collectable(o)
-    return true
-end
-
-local function pick(root)
-    local best, bestD
-    for o, t in pairs(tracked) do
-        local s = skipped[o]
-        if s and os.clock() - s > SKIP_TIME then skipped[o] = nil; s = nil end
-        if not s and o.Parent and t.part and t.part.Parent
-            and t.part.Transparency < 1 and collectable(o) then
-            local d = (t.part.Position - root.Position).Magnitude
-            if not bestD or d < bestD then best, bestD = o, d end
-        end
-    end
-    return best
-end
-
-local function gone(o, part)
-    return not o.Parent or not part.Parent or part.Transparency >= 1
-end
-
-local function grab(o, part, root)
-    root.CFrame = part.CFrame + Vector3.new(0, 2, 0)
-    task.wait(0.05)
-    root.CFrame = part.CFrame
-    pcall(function()
-        if firetouchinterest then
-            for _, p in ipairs(o:IsA("Model") and o:GetDescendants() or {o}) do
-                if p:IsA("BasePart") and p:FindFirstChild("TouchInterest") then
-                    firetouchinterest(root, p, 0)
-                    firetouchinterest(root, p, 1)
-                end
-            end
-        end
-        local pp = o:FindFirstChildWhichIsA("ProximityPrompt", true)
-        if pp and fireproximityprompt then fireproximityprompt(pp) end
-        local cd = o:FindFirstChildWhichIsA("ClickDetector", true)
-        if cd and fireclickdetector then fireclickdetector(cd) end
-    end)
-end
-
-task.spawn(function()
-    while gui.Parent do
-        local char = lp.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if AUTO and root then
-            local o = pick(root)
-            if o then
-                local part = tracked[o].part
-                local t0 = os.clock()
-                repeat
-                    grab(o, part, root)
-                    task.wait(0.15)
-                until gone(o, part) or os.clock() - t0 > TIMEOUT or not AUTO
-                if not gone(o, part) then skipped[o] = os.clock() end
-            else
-                task.wait(0.3)
-            end
-        else
-            task.wait(0.3)
-        end
-        task.wait()
-    end
-end)
-
--- ===== HUB =====
-local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 190, 0, 150)
-frame.Position = UDim2.new(0, 15, 0.35, 0)
-frame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-frame.BorderSizePixel = 0
-frame.Active = true
-frame.ClipsDescendants = true
-frame.Parent = gui
-Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, 0, 0, 30)
-title.BackgroundColor3 = Color3.fromRGB(255, 80, 200)
-title.BorderSizePixel = 0
-title.Font = Enum.Font.GothamBold
-title.TextSize = 14
-title.TextColor3 = Color3.new(1, 1, 1)
-title.Text = "  🍬 Candy Hub"
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = frame
-
-local function smallBtn(text, xOff)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0, 26, 0, 22)
-    b.Position = UDim2.new(1, xOff, 0, 4)
-    b.BackgroundColor3 = Color3.fromRGB(40, 40, 45)
-    b.TextColor3 = Color3.new(1, 1, 1)
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 14
-    b.Text = text
-    b.Parent = title
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
-    return b
-end
-
-local minBtn = smallBtn("-", -58)
-local closeBtn = smallBtn("X", -30)
-
-local body = Instance.new("Frame")
-body.Size = UDim2.new(1, 0, 1, -30)
-body.Position = UDim2.new(0, 0, 0, 30)
-body.BackgroundTransparency = 1
-body.Parent = frame
-
-local function toggle(text, y, default, callback)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, -20, 0, 32)
-    b.Position = UDim2.new(0, 10, 0, y)
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 13
-    b.TextColor3 = Color3.new(1, 1, 1)
-    b.Parent = body
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-    local state = default
-    local function paint()
-        b.Text = text .. ": " .. (state and "ON" or "OFF")
-        b.BackgroundColor3 = state and Color3.fromRGB(40, 150, 80) or Color3.fromRGB(60, 60, 68)
-    end
-    paint()
-    b.MouseButton1Click:Connect(function()
-        state = not state
-        paint()
-        callback(state)
-    end)
-end
-
-toggle("ESP Candy", 10, ESP_ON, function(v) ESP_ON = v; refresh() end)
-toggle("Auto Coletar", 50, AUTO, function(v) AUTO = v end)
-
-local info = Instance.new("TextLabel")
-info.Size = UDim2.new(1, -20, 0, 24)
-info.Position = UDim2.new(0, 10, 0, 90)
-info.BackgroundTransparency = 1
-info.Font = Enum.Font.Gotham
-info.TextSize = 12
-info.TextColor3 = Color3.fromRGB(200, 200, 200)
-info.Text = "Candys: 0"
-info.Parent = body
-
-task.spawn(function()
-    while gui.Parent do
-        local n = 0
-        for o, t in pairs(tracked) do
-            if o.Parent and t.part and t.part.Parent and t.part.Transparency < 1 then n = n + 1 end
-        end
-        info.Text = "Candys no mapa: " .. n
-        task.wait(0.5)
-    end
-end)
-
-local minimized = false
-minBtn.MouseButton1Click:Connect(function()
-    minimized = not minimized
-    frame.Size = minimized and UDim2.new(0, 190, 0, 30) or UDim2.new(0, 190, 0, 150)
-    minBtn.Text = minimized and "+" or "-"
-end)
-
-closeBtn.MouseButton1Click:Connect(function()
-    AUTO = false
-    gui:Destroy()
-end)
-
--- arrastar (mouse e toque)
-local dragging, dragStart, startPos
-title.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        dragStart = i.Position
-        startPos = frame.Position
-        i.Changed:Connect(function()
-            if i.UserInputState == Enum.UserInputState.End then dragging = false end
-        end)
-    end
-end)
-UIS.InputChanged:Connect(function(i)
-    if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-        local d = i.Position - dragStart
-        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-    end
-end)
+workspace.DescendantAdded:Connect(funct
