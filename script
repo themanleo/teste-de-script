@@ -1,6 +1,11 @@
+if not game:IsLoaded() then game.Loaded:Wait() end
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
+local StarterGui = game:GetService("StarterGui")
+
+repeat task.wait() until Players.LocalPlayer
 local lp = Players.LocalPlayer
 
 -- ===== CONFIG =====
@@ -14,109 +19,383 @@ local ESP_ON = true
 local AUTO = false
 local ONLY_COLLECTABLE = false
 
--- remove versão antiga ao executar de novo
-pcall(function()
-    for _, p in ipairs({(gethui and gethui()) or game:GetService("CoreGui"), lp:FindFirstChild("PlayerGui")}) do
-        if p and p:FindFirstChild("CandyHub") then p.CandyHub:Destroy() end
-    end
-end)
+local tracked, skipped = {}, {}
+local refresh = function() end
+
+-- ===== INTERFACE (criada primeiro) =====
+local function parents()
+    local list = {}
+    pcall(function() if gethui then table.insert(list, gethui()) end end)
+    pcall(function() table.insert(list, game:GetService("CoreGui")) end)
+    pcall(function() table.insert(list, lp:WaitForChild("PlayerGui", 5)) end)
+    return list
+end
+
+for _, p in ipairs(parents()) do
+    pcall(function()
+        local old = p:FindFirstChild("CandyHub")
+        if old then old:Destroy() end
+    end)
+end
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "CandyHub"
 gui.ResetOnSpawn = false
-pcall(function() gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
-if not gui.Parent then gui.Parent = lp:WaitForChild("PlayerGui") end
+gui.DisplayOrder = 999
+pcall(function() if syn and syn.protect_gui then syn.protect_gui(gui) end end)
+
+for _, p in ipairs(parents()) do
+    local ok = pcall(function() gui.Parent = p end)
+    if ok and gui.Parent == p then break end
+end
+if not gui.Parent then
+    warn("Candy Hub: não consegui criar a interface")
+    return
+end
 
 local esp = Instance.new("Folder")
 esp.Name = "esp"
 esp.Parent = gui
 
-local tracked = {}
-local skipped = {}
+local FULL_H = 220
 
--- ===== ESP =====
-local function match(name)
-    name = name:lower()
-    for _, k in ipairs(KEYWORDS) do
-        if name:find(k:lower(), 1, true) then return true end
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 200, 0, FULL_H)
+frame.Position = UDim2.new(0, 15, 0.3, 0)
+frame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.ClipsDescendants = true
+frame.Parent = gui
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 30)
+title.BackgroundColor3 = Color3.fromRGB(255, 80, 200)
+title.BorderSizePixel = 0
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Text = "  Candy Hub"
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = frame
+
+local function smallBtn(text, xOff)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 26, 0, 22)
+    b.Position = UDim2.new(1, xOff, 0, 4)
+    b.BackgroundColor3 = Color3.fromRGB(40, 40, 45)
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 14
+    b.Text = text
+    b.Parent = title
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+    return b
+end
+
+local minBtn = smallBtn("-", -58)
+local closeBtn = smallBtn("X", -30)
+
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, 0, 1, -30)
+body.Position = UDim2.new(0, 0, 0, 30)
+body.BackgroundTransparency = 1
+body.Parent = frame
+
+local function toggle(text, y, default, callback)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -20, 0, 32)
+    b.Position = UDim2.new(0, 10, 0, y)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 13
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Parent = body
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    local state = default
+    local function paint()
+        b.Text = text .. ": " .. (state and "ON" or "OFF")
+        b.BackgroundColor3 = state and Color3.fromRGB(40, 150, 80) or Color3.fromRGB(60, 60, 68)
     end
-    return false
+    paint()
+    b.MouseButton1Click:Connect(function()
+        state = not state
+        paint()
+        callback(state)
+    end)
 end
 
-local function getPart(o)
-    if o:IsA("BasePart") then return o end
-    if o:IsA("Model") then
-        return o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart", true)
+toggle("ESP Candy", 10, ESP_ON, function(v) ESP_ON = v; refresh() end)
+toggle("Auto Coletar", 50, AUTO, function(v) AUTO = v end)
+toggle("Só coletáveis", 90, ONLY_COLLECTABLE, function(v)
+    ONLY_COLLECTABLE = v
+    for k in pairs(skipped) do skipped[k] = nil end
+end)
+
+local info = Instance.new("TextLabel")
+info.Size = UDim2.new(1, -20, 0, 20)
+info.Position = UDim2.new(0, 10, 0, 130)
+info.BackgroundTransparency = 1
+info.Font = Enum.Font.Gotham
+info.TextSize = 12
+info.TextColor3 = Color3.fromRGB(200, 200, 200)
+info.TextXAlignment = Enum.TextXAlignment.Left
+info.Text = "Candys no mapa: 0"
+info.Parent = body
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -20, 0, 34)
+status.Position = UDim2.new(0, 10, 0, 152)
+status.BackgroundTransparency = 1
+status.Font = Enum.Font.Gotham
+status.TextSize = 11
+status.TextWrapped = true
+status.TextYAlignment = Enum.TextYAlignment.Top
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.TextColor3 = Color3.fromRGB(255, 200, 80)
+status.Text = "Carregando..."
+status.Parent = body
+
+local function setStatus(text, good)
+    status.Text = text
+    status.TextColor3 = good and Color3.fromRGB(90, 220, 120) or Color3.fromRGB(255, 120, 120)
+end
+
+local minimized = false
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    frame.Size = minimized and UDim2.new(0, 200, 0, 30) or UDim2.new(0, 200, 0, FULL_H)
+    minBtn.Text = minimized and "+" or "-"
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+    AUTO = false
+    gui:Destroy()
+end)
+
+local dragging, dragStart, startPos
+title.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = i.Position
+        startPos = frame.Position
+        i.Changed:Connect(function()
+            if i.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
     end
-end
-
-local function isCandy(o)
-    if not (o:IsA("BasePart") or o:IsA("Model")) then return false end
-    if match(o.Name) then return true end
-    return o.Parent and o.Parent ~= workspace and match(o.Parent.Name)
-end
-
-local function add(o)
-    if tracked[o] or not isCandy(o) then return end
-    local p = o.Parent
-    while p do
-        if tracked[p] then return end
-        p = p.Parent
+end)
+UIS.InputChanged:Connect(function(i)
+    if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+        local d = i.Position - dragStart
+        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
     end
-    local part = getPart(o)
-    if not part then return end
+end)
 
-    local hl = Instance.new("Highlight")
-    hl.Adornee = o
-    hl.FillColor = COR
-    hl.OutlineColor = Color3.new(1, 1, 1)
-    hl.FillTransparency = 0.4
-    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-    hl.Parent = esp
+pcall(function()
+    StarterGui:SetCore("SendNotification", {Title = "Candy Hub", Text = "Hub carregado!", Duration = 4})
+end)
 
-    local bb = Instance.new("BillboardGui")
-    bb.Adornee = part
-    bb.AlwaysOnTop = true
-    bb.Size = UDim2.new(0, 130, 0, 30)
-    bb.StudsOffset = Vector3.new(0, 3, 0)
-    bb.Parent = esp
+-- ===== ESP + AUTO COLETAR (isolado: se der erro, aparece no hub) =====
+local okMain, errMain = pcall(function()
+    local function match(name)
+        name = name:lower()
+        for _, k in ipairs(KEYWORDS) do
+            if name:find(k:lower(), 1, true) then return true end
+        end
+        return false
+    end
 
-    local tx = Instance.new("TextLabel")
-    tx.Size = UDim2.new(1, 0, 1, 0)
-    tx.BackgroundTransparency = 1
-    tx.TextColor3 = COR
-    tx.TextStrokeTransparency = 0
-    tx.TextScaled = true
-    tx.Font = Enum.Font.GothamBold
-    tx.Parent = bb
+    local function getPart(o)
+        if o:IsA("BasePart") then return o end
+        if o:IsA("Model") then
+            return o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart", true)
+        end
+    end
 
-    tracked[o] = {hl = hl, bb = bb, tx = tx, part = part}
-end
+    local function isCandy(o)
+        if not (o:IsA("BasePart") or o:IsA("Model")) then return false end
+        if match(o.Name) then return true end
+        return o.Parent ~= nil and o.Parent ~= workspace and match(o.Parent.Name)
+    end
 
-local function scan()
-    for _, d in ipairs(workspace:GetDescendants()) do add(d) end
-end
+    local function add(o)
+        if tracked[o] or not isCandy(o) then return end
+        local p = o.Parent
+        while p do
+            if tracked[p] then return end
+            p = p.Parent
+        end
+        local part = getPart(o)
+        if not part then return end
 
-local function refresh()
-    for o, t in pairs(tracked) do
-        if o.Parent ~= nil and o:IsDescendantOf(workspace) then
-            if not (t.part and t.part.Parent) then
-                t.part = getPart(o)
-                t.bb.Adornee = t.part
-            end
-            local visible = ESP_ON and t.part ~= nil and t.part.Transparency < 1
-            t.hl.Enabled = visible
-            t.bb.Enabled = visible
-        else
-            t.hl.Enabled = false
-            t.bb.Enabled = false
-            if o.Parent == nil then
-                t.hl:Destroy(); t.bb:Destroy()
-                tracked[o] = nil
+        local hl = Instance.new("Highlight")
+        hl.Adornee = o
+        hl.FillColor = COR
+        hl.OutlineColor = Color3.new(1, 1, 1)
+        hl.FillTransparency = 0.4
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Parent = esp
+
+        local bb = Instance.new("BillboardGui")
+        bb.Adornee = part
+        bb.AlwaysOnTop = true
+        bb.Size = UDim2.new(0, 130, 0, 30)
+        bb.StudsOffset = Vector3.new(0, 3, 0)
+        bb.Parent = esp
+
+        local tx = Instance.new("TextLabel")
+        tx.Size = UDim2.new(1, 0, 1, 0)
+        tx.BackgroundTransparency = 1
+        tx.TextColor3 = COR
+        tx.TextStrokeTransparency = 0
+        tx.TextScaled = true
+        tx.Font = Enum.Font.GothamBold
+        tx.Parent = bb
+
+        tracked[o] = {hl = hl, bb = bb, tx = tx, part = part}
+    end
+
+    local function scan()
+        for i, d in ipairs(workspace:GetDescendants()) do
+            add(d)
+            if i % 3000 == 0 then task.wait() end
+        end
+    end
+
+    refresh = function()
+        for o, t in pairs(tracked) do
+            if o.Parent ~= nil and o:IsDescendantOf(workspace) then
+                if not (t.part and t.part.Parent) then
+                    t.part = getPart(o)
+                    t.bb.Adornee = t.part
+                end
+                local visible = ESP_ON and t.part ~= nil and t.part.Transparency < 1
+                t.hl.Enabled = visible
+                t.bb.Enabled = visible
+            else
+                t.hl.Enabled = false
+                t.bb.Enabled = false
+                if o.Parent == nil then
+                    t.hl:Destroy(); t.bb:Destroy()
+                    tracked[o] = nil
+                end
             end
         end
     end
-end
 
-scan()
-workspace.DescendantAdded:Connect(funct
+    workspace.DescendantAdded:Connect(function(d)
+        task.defer(function() pcall(add, d) end)
+    end)
+
+    task.spawn(function()
+        while gui.Parent do
+            local ok, e = pcall(function() scan(); refresh() end)
+            if not ok then setStatus("Erro ESP: " .. tostring(e)) end
+            task.wait(SCAN_INTERVAL)
+        end
+    end)
+
+    RunService.RenderStepped:Connect(function()
+        local char = lp.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        for o, t in pairs(tracked) do
+            if t.part and t.part.Parent and t.tx.Parent then
+                local dist = (t.part.Position - root.Position).Magnitude
+                t.tx.Text = o.Name .. " [" .. math.floor(dist) .. "m]"
+            end
+        end
+    end)
+
+    task.spawn(function()
+        while gui.Parent do
+            local n = 0
+            for o, t in pairs(tracked) do
+                if o.Parent and t.part and t.part.Parent and t.part.Transparency < 1 then n = n + 1 end
+            end
+            info.Text = "Candys no mapa: " .. n
+            task.wait(0.5)
+        end
+    end)
+
+    -- auto coletar
+    local function collectable(o)
+        if not ONLY_COLLECTABLE then return true end
+        return o:FindFirstChild("TouchInterest", true)
+            or o:FindFirstChildWhichIsA("ProximityPrompt", true)
+            or o:FindFirstChildWhichIsA("ClickDetector", true)
+    end
+
+    local function pick(root)
+        local best, bestD
+        for o, t in pairs(tracked) do
+            local s = skipped[o]
+            if s and os.clock() - s > SKIP_TIME then skipped[o] = nil; s = nil end
+            if not s and o.Parent and t.part and t.part.Parent
+                and t.part.Transparency < 1 and collectable(o) then
+                local d = (t.part.Position - root.Position).Magnitude
+                if not bestD or d < bestD then best, bestD = o, d end
+            end
+        end
+        return best
+    end
+
+    local function gone(o, part)
+        return not o.Parent or not part.Parent or part.Transparency >= 1
+    end
+
+    local function grab(o, part, root)
+        root.CFrame = part.CFrame + Vector3.new(0, 2, 0)
+        task.wait(0.05)
+        root.CFrame = part.CFrame
+        pcall(function()
+            if firetouchinterest then
+                local list = o:IsA("Model") and o:GetDescendants() or {o}
+                for _, p in ipairs(list) do
+                    if p:IsA("BasePart") and p:FindFirstChild("TouchInterest") then
+                        firetouchinterest(root, p, 0)
+                        firetouchinterest(root, p, 1)
+                    end
+                end
+            end
+            local pp = o:FindFirstChildWhichIsA("ProximityPrompt", true)
+            if pp and fireproximityprompt then fireproximityprompt(pp) end
+            local cd = o:FindFirstChildWhichIsA("ClickDetector", true)
+            if cd and fireclickdetector then fireclickdetector(cd) end
+        end)
+    end
+
+    task.spawn(function()
+        while gui.Parent do
+            local ok, e = pcall(function()
+                local char = lp.Character
+                local root = char and char:FindFirstChild("HumanoidRootPart")
+                if AUTO and root then
+                    local o = pick(root)
+                    if o then
+                        local part = tracked[o].part
+                        local t0 = os.clock()
+                        repeat
+                            grab(o, part, root)
+                            task.wait(0.15)
+                        until gone(o, part) or os.clock() - t0 > TIMEOUT or not AUTO
+                        if not gone(o, part) then skipped[o] = os.clock() end
+                    else
+                        task.wait(0.3)
+                    end
+                else
+                    task.wait(0.3)
+                end
+            end)
+            if not ok then setStatus("Erro Auto: " .. tostring(e)) end
+            task.wait()
+        end
+    end)
+end)
+
+if okMain then
+    setStatus("Rodando. Ligue os botões.", true)
+else
+    setStatus("Erro: " .. tostring(errMain))
+    warn("Candy Hub erro:", errMain)
+end
